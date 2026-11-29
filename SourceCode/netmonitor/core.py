@@ -77,6 +77,10 @@ def statistics(probes):
         "attempted": attempted, "received": len(replies), "local_errors": errors,
         "average_ms": sum(replies) / len(replies) if replies else None,
         "maximum_ms": max(replies) if replies else None,
+        "minimum_ms": min(replies) if replies else None,
+        # Mean absolute difference between consecutive reply RTTs (needs two replies).
+        "jitter_ms": (sum(abs(b - a) for a, b in zip(replies, replies[1:])) / (len(replies) - 1)
+                      if len(replies) > 1 else None),
         "loss_percent": 100 * (attempted - len(replies)) / attempted if attempted else None,
         "status": "reachable" if replies else ("unreachable / no echo reply" if attempted else "not measured"),
     }

@@ -5,21 +5,33 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from .core import recommendations, run_dict, timestamp
+from .insights import as_text as action_text
 
 
-def snapshot(interfaces, discovery, runs):
+def snapshot(interfaces, discovery, runs, access=None, monitors=None, action_items=None, devices=None):
     return {
         "title": "CCS 234 Network Monitoring Report", "generated_at": timestamp(),
         "interfaces": interfaces,
         "discovery": None if discovery is None else {
             "network": discovery.network, "started_at": discovery.started_at,
             "cancelled": discovery.cancelled, "provenance": discovery.provenance,
-            "method": discovery.method,
+            "method": discovery.method, "skipped_blocklisted": list(discovery.skipped),
             "tested_count": len(discovery.runs),
             "devices": [run_dict(r) for r in discovery.devices],
             "all_results": [run_dict(r) for r in discovery.runs],
         },
         "ping_runs": [run_dict(r) for r in runs],
+        "access_control": None if access is None else {
+            "entries": [{k: e[k] for k in ("ip", "list", "label", "added_at", "rule_present")} for e in access["entries"]],
+            "firewall_rule_ips": access["firewall"]["rules"],
+        },
+        "action_items": action_items or [],
+        "devices": [{"ip": n["ip"], "role": n["role"], "name": n["identity"]["display"],
+                     "type": n["identity"]["kind_label"], "vendor": n["identity"]["vendor"],
+                     "mac": n["mac"], "private_mac": n["identity"]["private_mac"],
+                     "identified_by": n["identity"]["sources"], "access": n["access"]["status"]}
+                    for n in (devices or [])],
+        "live_monitors": [{k: v for k, v in m.items()} for m in (monitors or [])],
         "general_recommendations": recommendations(),
         "limitations": [
             "ICMP discovery can miss active devices. No echo reply does not prove a host is offline.",
@@ -36,7 +48,12 @@ def value(number, suffix=""):
 
 
 def text_report(data):
-    lines = [data["title"], f"Generated: {data['generated_at']}", "", "LOCAL INTERFACES"]
+    lines = [data["title"], f"Generated: {data['generated_at']}", ""]
+    if data.get("action_items"):
+        lines.append("ACTION ITEMS (open the app's Insights page to run these actions)")
+        lines.extend(action_text(data["action_items"]))
+        lines.append("")
+    lines.append("LOCAL INTERFACES")
     for item in data["interfaces"]:
         lines.append(f"{item['adapter']}: {item['hostname']} / {item['ip']} / {item['network']}")
     if not data["interfaces"]:
@@ -49,6 +66,34 @@ def text_report(data):
         lines.append(f"{discovery['network']} at {discovery['started_at']} [{discovery['provenance']}]")
         lines.append(f"Tested {discovery['tested_count']}; responding devices {len(discovery['devices'])}; cancelled {discovery['cancelled']}")
         lines.extend(f"{r['ip']} {r['hostname'] or '(hostname unavailable)'}" for r in discovery["devices"])
+        if discovery.get("skipped_blocklisted"):
+            lines.append(f"Skipped (blocklisted): {', '.join(discovery['skipped_blocklisted'])}")
+    access = data.get("access_control")
+    lines.extend(["", "DEVICES (best-effort identification)"])
+    if not data.get("devices"):
+        lines.append("No devices identified.")
+    for d in data.get("devices", []):
+        mac = d["mac"] + (" (private)" if d["private_mac"] else "") if d["mac"] else "MAC unknown"
+        lines.append(f"{d['ip']} {d['name']}: {d['type']}; {d['vendor'] or 'vendor unknown'}; {mac}; "
+                     f"{d['access']}; via {', '.join(d['identified_by']) or 'no source'}")
+    lines.extend(["", "ACCESS CONTROL"])
+    if not access or not access["entries"]:
+        lines.append("No allowlist or blocklist entries.")
+    else:
+        for e in access["entries"]:
+            kind = "ALLOW" if e["list"] == "allow" else "BLOCK"
+            rule = " [Windows Firewall rule]" if e["rule_present"] else ""
+            lines.append(f"{kind} {e['ip']} {e['label'] or '(no label)'}{rule}")
+    lines.extend(["", "LIVE MONITORS (continuous ping)"])
+    if not data.get("live_monitors"):
+        lines.append("No live monitors were run.")
+    for m in data.get("live_monitors", []):
+        lines.append(f"{m['target']} ({m['ip']}) every {m['interval_ms'] // 1000} s since {m['started_at']}; "
+                     f"{'running' if m['running'] else 'stopped'}; health {m['health']} (project heuristic)")
+        lines.append(f"  Samples {m['samples']}; replies {m['received']}/{m['attempted']}; "
+                     f"avg {value(m['average_ms'], ' ms')}; min {value(m['minimum_ms'], ' ms')}; "
+                     f"max {value(m['maximum_ms'], ' ms')}; jitter {value(m['jitter_ms'], ' ms')}; "
+                     f"loss {value(m['loss_percent'], '%')}")
     lines.extend(["", "PING RESULTS AND PERFORMANCE SUMMARY"])
     all_runs = (discovery["all_results"] if discovery else []) + data["ping_runs"]
     if not all_runs:
@@ -58,7 +103,8 @@ def text_report(data):
         lines.extend(["", f"{run['target']} ({run['ip']}) {run['hostname']} [{run['provenance']}]",
                       f"Started: {run['started_at']}; requested {run['requested_count']}; cancelled {run['cancelled']}",
                       f"Status: {s['status']}; attempted {s['attempted']}; replies {s['received']}; local errors {s['local_errors']}",
-                      f"Average {value(s['average_ms'], ' ms')}; maximum {value(s['maximum_ms'], ' ms')}; loss {value(s['loss_percent'], '%')}"])
+                      f"Average {value(s['average_ms'], ' ms')}; minimum {value(s.get('minimum_ms'), ' ms')}; "
+                      f"maximum {value(s['maximum_ms'], ' ms')}; jitter {value(s.get('jitter_ms'), ' ms')}; loss {value(s['loss_percent'], '%')}"])
         for p in run["probes"]:
             lines.append(f"  #{p['sequence']} {p['measured_at']}: {p['status']}, RTT {value(p['latency_ms'], ' ms')} {p['detail']}")
         lines.extend(run["recommendations"])

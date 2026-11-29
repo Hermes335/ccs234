@@ -21,7 +21,7 @@ def test_ping_failure():
 
 
 @pytest.mark.parametrize("kwargs,error", [({}, PermissionError), ({"authorized": True}, PermissionError),
-    ({"authorized": True, "count": 5}, ValueError), ({"authorized": True, "count": 0}, ValueError),
+    ({"authorized": True, "count": 51}, ValueError), ({"authorized": True, "count": 0}, ValueError),
     ({"authorized": True, "timeout_ms": 1}, ValueError), ({"authorized": True, "count": True}, ValueError)])
 def test_ping_limits(kwargs, error):
     with pytest.raises(error):

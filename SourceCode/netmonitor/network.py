@@ -10,6 +10,7 @@ import queue
 import socket
 import struct
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
@@ -119,14 +120,11 @@ def windows_probe(ip, timeout_ms, sequence):
         api.IcmpCloseHandle(handle)
 
 
-def ping(target, *, authorized=False, allowed_network=None, count=4, timeout_ms=800,
-         transport=None, resolver=None, cancel=None, provenance="live"):
-    if not authorized:
-        raise PermissionError("Confirm authorization for this target before testing.")
-    if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 4:
-        raise ValueError("Use 1-4 packets per target.")
-    if not isinstance(timeout_ms, int) or not 100 <= timeout_ms <= 2000:
-        raise ValueError("Timeout must be 100-2000 ms.")
+MAX_PACKETS = 50
+
+
+def authorize_target(target, allowed_network, *, resolver=None, blocked=()):
+    """Resolve a target and confirm it is a probe-able host inside the authorized subnet."""
     target = validate_target(target)
     ip = (resolver or resolve_target)(target)
     address = ipaddress.IPv4Address(validate_target(ip))
@@ -135,18 +133,101 @@ def ping(target, *, authorized=False, allowed_network=None, count=4, timeout_ms=
     net = ipaddress.IPv4Network(allowed_network)
     if net.prefixlen < 31 and address in {net.network_address, net.broadcast_address}:
         raise ValueError("Network and broadcast addresses cannot be ping targets.")
-    run = PingRun(target, str(address), [], hostname=target if target != ip else "",
+    if str(address) in blocked:
+        raise PermissionError(f"{address} is on the blocklist. Remove it from Access control to test it.")
+    return target, str(address)
+
+
+def ping(target, *, authorized=False, allowed_network=None, count=4, timeout_ms=800,
+         transport=None, resolver=None, cancel=None, provenance="live", blocked=(),
+         gap_ms=None, sleep=time.sleep):
+    if not authorized:
+        raise PermissionError("Confirm authorization for this target before testing.")
+    if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= MAX_PACKETS:
+        raise ValueError(f"Use 1-{MAX_PACKETS} packets per target.")
+    if not isinstance(timeout_ms, int) or not 100 <= timeout_ms <= 2000:
+        raise ValueError("Timeout must be 100-2000 ms.")
+    target, address = authorize_target(target, allowed_network, resolver=resolver, blocked=blocked)
+    # Longer tests pace their probes like ping.exe instead of sending back-to-back.
+    gap = (200 if count > 4 else 0) if gap_ms is None else gap_ms
+    run = PingRun(target, address, [], hostname=target if target != address else "",
                   provenance=provenance, requested_count=count)
     for sequence in range(1, count + 1):
         if cancel and cancel.is_set():
             run.cancelled = True
             break
+        if sequence > 1 and gap:
+            sleep(gap / 1000)
         try:
-            probe = (transport or windows_probe)(str(address), timeout_ms, sequence)
+            probe = (transport or windows_probe)(address, timeout_ms, sequence)
         except (OSError, TimeoutError) as exc:
             probe = Probe(sequence, "error", detail=str(exc))
         run.probes.append(probe)
     return run
+
+
+def _dword_ip(value):
+    return socket.inet_ntoa(struct.pack("=I", value))
+
+
+def _table(function_name, row_fields):
+    """Call an iphlpapi Get*Table function and return its rows (no packets are sent)."""
+    if os.name != "nt":
+        return []
+    api = ctypes.WinDLL("iphlpapi.dll")
+    function = getattr(api, function_name)
+    function.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.c_int]
+    function.restype = ctypes.c_ulong
+    size = ctypes.c_ulong(0)
+    function(None, ctypes.byref(size), 0)
+    for _ in range(3):  # The table can grow between calls.
+        buffer = ctypes.create_string_buffer(size.value or 4)
+        result = function(buffer, ctypes.byref(size), 0)
+        if result == 0:
+            break
+        if result != 122:  # ERROR_INSUFFICIENT_BUFFER
+            return []
+    else:
+        return []
+
+    class Row(ctypes.Structure):
+        _fields_ = row_fields
+    count = ctypes.c_uint32.from_buffer(buffer).value
+    offset = ctypes.sizeof(ctypes.c_uint32)
+    return [Row.from_buffer(buffer, offset + i * ctypes.sizeof(Row)) for i in range(count)]
+
+
+def default_gateways():
+    """IPv4 next hops of 0.0.0.0/0 routes, read from the local routing table."""
+    rows = _table("GetIpForwardTable", [(name, ctypes.c_uint32) for name in (
+        "dest", "mask", "policy", "next_hop", "if_index", "type", "proto", "age",
+        "next_hop_as", "metric1", "metric2", "metric3", "metric4", "metric5")])
+    hops = [(row.metric1, _dword_ip(row.next_hop)) for row in rows if row.dest == 0 and row.mask == 0]
+    return [ip for _, ip in sorted(hops) if ip != "0.0.0.0"]
+
+
+def gateway_for(network, gateways=None):
+    net = ipaddress.IPv4Network(network)
+    for ip in (default_gateways() if gateways is None else gateways):
+        if ipaddress.IPv4Address(ip) in net:
+            return ip
+    return ""
+
+
+def arp_table():
+    """IP -> MAC from the local ARP cache. Reading it sends no packets."""
+    rows = _table("GetIpNetTable", [("index", ctypes.c_uint32), ("length", ctypes.c_uint32),
+                                    ("mac", ctypes.c_ubyte * 8), ("addr", ctypes.c_uint32),
+                                    ("type", ctypes.c_uint32)])
+    result = {}
+    for row in rows:
+        if row.type == 2 or row.length != 6:  # 2 = invalid entry
+            continue
+        mac = bytes(row.mac[:6])
+        if mac == b"\0" * 6 or mac == b"\xff" * 6 or mac[0] & 1:  # empty, broadcast or multicast
+            continue
+        result[_dword_ip(row.addr)] = "-".join(f"{b:02X}" for b in mac)
+    return result
 
 
 @dataclass
@@ -157,6 +238,7 @@ class Discovery:
     cancelled: bool = False
     provenance: str = "live"
     method: str = "ICMP echo; at most 4 packets per target"
+    skipped: list[str] = field(default_factory=list)
 
     @property
     def devices(self):
@@ -164,7 +246,7 @@ class Discovery:
 
 
 def discover(cidr, *, authorized=False, local_network=None, transport=None,
-             namer=None, cancel=None, provenance="live", progress=None):
+             namer=None, cancel=None, provenance="live", progress=None, blocked=()):
     if not authorized:
         raise PermissionError("Confirm that you own or may test this subnet.")
     network = validate_scope(cidr)
@@ -179,7 +261,8 @@ def discover(cidr, *, authorized=False, local_network=None, transport=None,
         if not stop.is_set() and any(p.status == "reply" for p in run.probes):
             run.hostname = (namer or reverse_name)(str(address))
         return run
-    hosts = list(network.hosts())
+    hosts = [a for a in network.hosts() if str(a) not in blocked]
+    result.skipped = [str(a) for a in network.hosts() if str(a) in blocked]
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {pool.submit(scan, address) for address in hosts}
         for future in as_completed(futures):
