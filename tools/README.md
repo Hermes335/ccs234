@@ -1,12 +1,11 @@
 # Project maintenance tools
 
-These scripts preserve the authoring and verification work independently of the ignored .build folder. Run them from the project root. They are not needed to run the desktop application.
+These scripts preserve the authoring and verification work independently of the ignored .build folder. Run them from the project root. They are not needed to run the application.
 
 - package_project.py: rebuilds the submission ZIP and validates its structure. The separate technical documentation is excluded from the course ZIP, while it remains versioned in Git.
-- build_documents.py: regenerates academic PDFs from the original local evidence. Requires ReportLab and Windows Times New Roman fonts.
+- build_oui.py: rebuilds `SourceCode/netmonitor/data/oui.tsv.gz` (MAC brand lookup) from the public IEEE registry CSV.
 - build_presentation.mjs and render_final_deck.mjs: reproduce the deck using the bundled Codex artifact runtime. Their runtime paths describe the original authoring environment and may need adjustment on another machine.
-- gui_smoke.py: exercises Tkinter offline with mocked data.
-- capture_gui.py: captures the actual application while displaying saved live data. Does not send probes.
+- gui_smoke.py and capture_gui.py: **outdated.** They drive the original Tkinter window (`MonitorApp`), which was replaced by the web interface, so they no longer run. Kept for the history of the 2026-10-27 evidence. Take new screenshots from the browser instead.
 - validate_live.py: historical capture helper tied to the originally authorized subnet. Do not run it on another network or assume it grants new authorization.
 - sync-repository.ps1: safe, pull-only updater, described in GITHUB_SYNC.md.
 - test_sync_repository.py: offline integration tests using temporary local Git repositories; no GitHub or network requests.
