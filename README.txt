@@ -41,9 +41,19 @@ FEATURES
   be renamed by MAC.
 - Access control: allowlist/blocklist, with optional Windows Firewall rules in
   a dedicated "CCS234 Network Monitor" group. Blocked addresses are never probed.
+- Router control: block a device from the WHOLE network (not just this PC) by
+  adding its MAC address to the router's blacklist. Supported: Fiberhome ONTs
+  such as the Globe HG6145D2; other routers get step-by-step manual instructions.
+  The router password is typed in when needed, kept in memory only, and never
+  saved. The app can only add/remove blacklist entries; it cannot change any
+  other router setting.
 - Administrator account: salted PBKDF2-SHA256 password, 30-minute sessions;
   only the administrator can trust, block or change firewall rules.
-- Insights and action items with buttons that act on each finding.
+- Things to fix: the Overview page lists current problems in plain words
+  (for example "Unknown device on your network"), each with a "What to do" line
+  and a highlighted fix button ("It's mine: trust it", "Block them again on the
+  router", "Test again"). The Fix issues page (sidebar) shows the full list,
+  grouped into "Needs attention now", "Should check" and "Tips".
 - Reports: TXT, JSON and PDF, generated locally.
 
 Use it only on networks and devices you own or have permission to test.
@@ -66,7 +76,7 @@ TESTING
     .\.venv\Scripts\python.exe -m pytest -q
 
 Unit tests use mocked inputs and never scan the network.
-Current result: 126 passed, Windows/Python 3.10.10, 2026-11-30.
+Current result: 155 passed, Windows/Python 3.10.10, 2026-11-30.
 
 Earlier real validation (2026-10-27): 254 local addresses tested, 14 responding;
 router 4/4 replies, average 13.75 ms, maximum 23 ms, 0% loss. These are
@@ -77,15 +87,19 @@ private network evidence stays outside the archive.
 LIMITATIONS
 -----------
 IPv4 and Windows only. No throughput testing, port scanning, packet capture or
-password audit. A computer cannot remove another device from Wi-Fi; the
-Disconnect option blocks it from this PC and points you to the router's admin
-page. Live-monitor history is kept in memory only.
+password audit. Network-wide blocking needs a supported router; on other routers
+the Disconnect option blocks the device from this PC and shows the router steps.
+A router blacklist entry stops the device's traffic, but depending on firmware it
+may still appear connected to Wi-Fi. Phones with a private (randomised) MAC can
+rejoin with a new address. Live-monitor history is kept in memory only.
 
 
 SUBMISSION CHECKLIST
 --------------------
 Archive name (provisional): CHUA_RALPH_MARTIN_FINALPROJECT.zip
-- Record the 5-10 minute formal-attire demonstration video (pending).
+- Update the presentation and documentation for the new features (pending;
+  see PROJECT_STATUS.md).
+- Record the 5-10 minute formal-attire demonstration video (not done yet).
 - Obtain the referenced page template.
 - Resolve individual/group naming with the instructor.
 - Review private information in the documentation.
