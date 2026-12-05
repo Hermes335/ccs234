@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['dashboard','discovery','connectivity','monitor','statistics','recommendations','reports','access'];
+const VIEWS = ['dashboard','fix','discovery','connectivity','monitor','statistics','recommendations','reports','access'];
 let state = null, toastTimer, loadWarned = false;
 let selectedNode = null;          // ip selected on the network map
 let selectedMonitor = null;       // ip shown on the live monitor page
@@ -55,9 +55,9 @@ async function post(path,body) {
 /* ---------- device helpers ---------- */
 function node(ip) { return state?.map?.nodes?.find(n=>n.ip===ip) || null; }
 function monitorOf(ip) { return state?.monitors?.find(m=>m.ip===ip) || null; }
-function accessTag(a) {
+function accessTag(a, routerBlocked=false) {
   const text={trusted:'Trusted',blocked:'Blocked',unknown:'Unknown'}[a?.status]||'Unknown';
-  return `<span class="tag ${escapeHtml(a?.status||'unknown')}">${text}</span>${a?.label?`<span class="tag-note">${escapeHtml(a.label)}</span>`:''}`;
+  return (routerBlocked?'<span class="tag blocked">Router-blocked</span> ':'')+`<span class="tag ${escapeHtml(a?.status||'unknown')}">${text}</span>${a?.label?`<span class="tag-note">${escapeHtml(a.label)}</span>`:''}`;
 }
 function healthTag(h) {
   const label={good:'Good',fair:'Fair',poor:'Poor',down:'Down',waiting:'Waiting'}[h]||'—';
@@ -173,7 +173,7 @@ function renderMapDetail(n) {
   const note=n.role==='self'?'<p class="muted">This is the computer running the monitor.</p>'
     : n.role==='router'?'<p class="muted">Blocking the router would cut this computer off, so it is not offered. Use the router page to manage devices network-wide.</p>':'';
   setHtml($('map-detail'), `<div class="detail-head"><span class="eyebrow">${escapeHtml(roleName.toUpperCase())}</span><h3>${escapeHtml(n.role==='self'?(n.hostname||id.display):(id.display||n.ip))}</h3>
-    ${n.role==='device'?accessTag(n.access):''} ${m?.running?healthTag(m.health):''}</div>
+    ${n.role==='device'?accessTag(n.access,n.router_blocked):''} ${m?.running?healthTag(m.health):''}</div>
     <dl class="detail-list">${rows.concat(liveRows).map(([k,v])=>`<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`).join('')}</dl>
     ${note}${n.role==='self'?'':deviceButtons(n.ip,n.role,{test:true,rename:true})}`);
 }
@@ -183,7 +183,7 @@ function renderDeviceTables() {
   const devices=state.discovery?.devices||[];
   setHtml($('devices'), devices.length ? devices.map(run=>{
     const role=run.ip===state.map?.gateway?'router':'device';
-    return `<tr><td>${escapeHtml(run.ip)}</td><td>${deviceCell(run.identity,run.mac)}</td><td>${fmt(run.statistics.average_ms,' ms')}</td><td>${fmt(run.statistics.loss_percent,'%')}</td><td>${role==='router'?'<span class="tag router">Router</span>':accessTag(run.access)}</td><td>${deviceButtons(run.ip,role,{test:true})}</td></tr>`;
+    return `<tr><td>${escapeHtml(run.ip)}</td><td>${deviceCell(run.identity,run.mac)}</td><td>${fmt(run.statistics.average_ms,' ms')}</td><td>${fmt(run.statistics.loss_percent,'%')}</td><td>${role==='router'?'<span class="tag router">Router</span>':accessTag(run.access,run.router_blocked)}</td><td>${deviceButtons(run.ip,role,{test:true})}</td></tr>`;
   }).join('') : '<tr><td colspan="6" class="empty-cell">Your discovery results will appear here.</td></tr>');
   const nodes=(state.map?.nodes||[]).filter(n=>n.role!=='self');
   const present=new Set(nodes.map(n=>n.ip));
@@ -192,7 +192,7 @@ function renderDeviceTables() {
   setHtml($('overview-devices'), nodes.length ? nodes.map(n=>{
     const m=n.monitor, live=a=>m?.running?`${healthTag(m.health)} <span class="muted">${m.current_state==='lost'?'lost':ms(m.current_ms)}</span>`:n.access.status==='blocked'?'<span class="muted">not probed</span>':'<span class="muted">—</span>';
     const ip=escapeHtml(n.ip), check=`<input type="checkbox" class="row-check" data-check="${ip}" aria-label="Select ${ip}" ${selected.has(n.ip)?'checked':''}>`;
-    return `<tr class="${n.ip===selectedNode?'row-selected':''}${selected.has(n.ip)?' row-checked':''}"><td class="check-col">${check}</td><td><button class="link-button" data-select-node="${ip}">${ip}</button></td><td>${deviceCell(n.identity,n.mac)}</td><td>${n.role==='router'?'<span class="tag router">Router</span>':accessTag(n.access)}</td><td>${live()}</td><td>${deviceButtons(n.ip,n.role)}</td></tr>`;
+    return `<tr class="${n.ip===selectedNode?'row-selected':''}${selected.has(n.ip)?' row-checked':''}"><td class="check-col">${check}</td><td><button class="link-button" data-select-node="${ip}">${ip}</button></td><td>${deviceCell(n.identity,n.mac)}</td><td>${n.role==='router'?'<span class="tag router">Router</span>':accessTag(n.access,n.router_blocked)}</td><td>${live()}</td><td>${deviceButtons(n.ip,n.role)}</td></tr>`;
   }).join('') : '<tr><td colspan="6" class="empty-cell">Run Discovery to list connected devices.</td></tr>');
   $('bulk-bar').hidden=!selected.size;
   $('bulk-count').textContent=`${selected.size} selected`;
@@ -200,14 +200,39 @@ function renderDeviceTables() {
 }
 
 /* ---------- action items ---------- */
-function renderActions(container) {
-  const items=state.action_items||[];
+/* Each problem: plain-language title, what it means, what to do, and one highlighted fix button. */
+function renderActions(container, limit=0, severity='') {
+  let items=state.action_items||[];
+  if (severity) items=items.filter(i=>i.severity===severity);
+  if (limit) items=items.filter(i=>i.severity!=='good').slice(0,limit);
+  const cls=a=>a.primary?'small-button primary':/block|disconnect/.test(a.kind)?'small-button danger':'small-button';
   setHtml(container, items.map(item=>`<article class="action-item sev-${escapeHtml(item.severity)}">
-    <div class="action-main"><span class="sev-tag sev-${escapeHtml(item.severity)}">${escapeHtml(item.severity.toUpperCase())}</span>
-    <div><b>${escapeHtml(item.title)}</b><p>${escapeHtml(item.detail)}</p></div></div>
-    <div class="row-actions">${item.actions.map(a=>button(a.kind, escapeHtml(a.label)+lock(a.admin), a.ip||'',
-      `${a.view?`data-view="${escapeHtml(a.view)}"`:''} ${a.count?`data-count="${Number(a.count)}"`:''}`,
-      a.kind==='block'||a.kind==='disconnect'?'small-button danger':'small-button')).join('')}</div></article>`).join(''));
+    <div class="action-main"><span class="sev-tag sev-${escapeHtml(item.severity)}">${escapeHtml((item.label||item.severity).toUpperCase())}</span>
+    <div><b>${escapeHtml(item.title)}</b><p>${escapeHtml(item.detail)}</p>${item.fix?`<p class="fix-line"><b>What to do:</b> ${escapeHtml(item.fix)}</p>`:''}</div></div>
+    <div class="row-actions">${item.actions.map(a=>button(a.kind, (a.primary?'✓ ':'')+escapeHtml(a.label)+lock(a.admin), a.ip||'',
+      `${a.view?`data-view="${escapeHtml(a.view)}"`:''} ${a.count?`data-count="${Number(a.count)}"`:''}`, cls(a))).join('')}</div></article>`).join(''));
+}
+function renderFixPanel() {
+  const problems=(state.action_items||[]).filter(i=>i.severity==='critical'||i.severity==='warning');
+  const tips=(state.action_items||[]).filter(i=>i.severity==='info');
+  $('fix-title').textContent=problems.length?`${problems.length} thing${problems.length===1?'':'s'} to fix`:tips.length?'Next steps':'Everything looks fine';
+  $('fix-meta').textContent=problems.length?'Press the highlighted button on each one to fix it.':tips.length?'Suggestions to get more out of the app.':'No problems found in the latest checks.';
+  $('fix-panel').classList.toggle('has-problems',problems.length>0);
+  renderActions($('dash-actions'),3);
+  renderFixPage();
+}
+/* The Fix issues page: problems grouped by how urgent they are. */
+function renderFixPage() {
+  const items=state.action_items||[], count=sev=>items.filter(i=>i.severity===sev).length;
+  const problems=count('critical')+count('warning');
+  $('fix-page-meta').textContent=problems?`${problems} problem${problems===1?'':'s'} found. Start at the top.`:'No problems found in the latest checks.';
+  for (const sev of ['critical','warning','info','good']) {
+    $(`fix-group-${sev}`).hidden=!count(sev);
+    const badge=document.querySelector(`[data-count-for="${sev}"]`); if (badge) badge.textContent=count(sev);
+    renderActions($(`fix-list-${sev}`),0,sev);
+  }
+  setHtml($('fix-counts'), [['critical','Needs attention now'],['warning','Should check'],['info','Tips']].map(([sev,label])=>
+    `<div class="fix-count sev-${sev}"><strong>${count(sev)}</strong><span>${label}</span></div>`).join(''));
 }
 
 /* ---------- access control ---------- */
@@ -393,12 +418,12 @@ function render() {
   $('ping-meta').textContent=last ? `${last.target} · ${last.started_at} · ${s.status}` : 'No probes sent. Select an authorized target to begin.';
   setHtml($('probe-list'), last?.probes?.length ? last.probes.map(probe=>`<div class="probe-row"><span class="probe-num">#${probe.sequence}</span><span class="probe-state ${escapeHtml(probe.status)}">${escapeHtml(probe.status)}</span><span>${fmt(probe.latency_ms,' ms')}</span><span class="muted">${escapeHtml(probe.detail||'ICMP response received')}</span></div>`).join('') : '<div class="empty-state">Individual probe results will appear here.</div>');
   renderRunChart(last);
-  renderActions($('action-list')); renderActions($('report-actions'));
+  renderActions($('report-actions')); renderFixPanel();
   const urgent=(state.action_items||[]).filter(i=>i.severity==='critical'||i.severity==='warning').length;
   $('action-badge').hidden=!urgent; $('action-badge').textContent=urgent;
   setHtml($('advice-list'), (state.recommendations||[]).map(note=>`<div class="advice-item"><span class="advice-mark">✳</span><p>${escapeHtml(note)}</p></div>`).join(''));
   $('advice-meta').textContent=last ? `Based on ${last.target} · ${last.started_at}` : 'General guidance · no measurements yet';
-  renderAccess(); renderMonitorPanel();
+  renderAccess(); renderRouter(); renderMonitorPanel();
   const active=state.busy;
   ['discover','ping','refresh'].forEach(id=>$(id).disabled=active);
   setHtml($('discover'), active?'<span class="spinner"></span> Working…':'Start discovery <span>↗</span>');
@@ -458,12 +483,16 @@ function disconnectDialog(ip) {
         <p>${can?'Blocks all traffic between this computer and the device using Windows Firewall.':'Adds it to the blocklist. Windows Firewall rules need the app running as Windows administrator.'}</p>
         <button class="button button-secondary danger" id="dc-block">${can?'Block on this PC':'Block in app only'}</button></section>
       <section class="choice"><span class="eyebrow">OPTION 2 · WHOLE NETWORK</span><h3>Remove it at the router</h3>
+        ${routerSupported()?`<p>Adds ${n?.mac?`MAC <code>${escapeHtml(n.mac)}</code>`:'the device'} to your ${escapeHtml(state.router.label)} router's MAC filter blacklist. ${state.router.unlocked?'':'You will be asked for the router password (kept in memory only).'}</p>
+        <button class="button button-primary danger-primary" id="dc-router-block">Block on router</button>
+        <p class="muted">Or do it yourself:</p>`:''}
         <ol class="steps"><li>Open your router's admin page${gw?` (${escapeHtml(gw)})`:''}.</li><li>Find the device by MAC <code id="dc-mac">${escapeHtml(n?.mac||'unknown; run Discovery first')}</code>${n?.mac?' <button class="small-button" id="dc-copy">Copy</button>':''}</li><li>Use its Block / Blacklist / MAC filter option.</li></ol>
         ${gw?`<button class="button button-primary" id="dc-router">Open router page ↗</button>`:'<p class="muted">Router address unknown.</p>'}</section>
     </div><div class="button-row"><button class="button button-secondary" data-close>Close</button></div>`,
   body=>{
     body.querySelector('#dc-block').addEventListener('click',async()=>{ if (await post('/api/access/set',{ip,list:'block',label:n?.identity?.display||'Disconnected',firewall:can})) { toast(`${ip} cut off from this computer.`); closeModal(); }});
     body.querySelector('#dc-router')?.addEventListener('click',()=>openRouter());
+    body.querySelector('#dc-router-block')?.addEventListener('click',()=>{ closeModal(); routerBlock(ip, n?.identity?.display||''); });
     body.querySelector('#dc-copy')?.addEventListener('click',async()=>{ try { await navigator.clipboard.writeText(n.mac); toast('MAC address copied.'); } catch { toast('Copy failed; select the MAC text instead.',true); }});
   });
 }
@@ -512,6 +541,58 @@ function openRouter() {
   window.open(`http://${gw}/`,'_blank','noopener,noreferrer');
 }
 
+/* ---------- router control ---------- */
+const routerSupported=()=>!!state?.router?.supported;
+async function routerBusy(id, fn) { const b=$(id); if (b) b.disabled=true; try { return await fn(); } finally { if (b) b.disabled=false; } }
+/* Run fn once router controls are unlocked (asks for the router password if needed). */
+function routerThen(fn) { if (state?.router?.unlocked) return fn(); routerUnlockDialog(fn); }
+function routerUnlockDialog(then) {
+  const r=state.router||{};
+  openModal(`<h2 id="modal-title">Unlock router controls</h2>
+    <p class="muted">${r.detected?`${escapeHtml(r.label)} ${escapeHtml(r.model||'')} at ${escapeHtml(r.host)}`:`Router at ${escapeHtml(r.host||'unknown address')}`}. Enter the router's own admin login (the one for its web page).</p>
+    <form id="router-form" class="modal-form" autocomplete="off"><label class="field"><span>ROUTER USERNAME</span><input name="username" autocomplete="off" required autofocus></label>
+    <label class="field"><span>ROUTER PASSWORD</span><input name="password" type="password" autocomplete="off" required></label>
+    <div class="alert-note"><span>✳</span><p>Kept in memory only, never saved, and forgotten after 10 minutes idle, on Lock now, on sign-out or when the app closes. The router allows <b>one admin login at a time</b>, so log out of its web page first. A wrong password is not retried; 3 wrong attempts lock the router's login for 1 minute.</p></div>
+    <p class="form-error" id="router-error" role="alert"></p>
+    <div class="button-row"><button class="button button-primary" type="submit">Unlock <span>↗</span></button><button class="button button-secondary" type="button" data-close>Cancel</button></div></form>`,
+  body=>body.querySelector('#router-form').addEventListener('submit',async e=>{
+    e.preventDefault(); const form=e.target, f=new FormData(form), err=body.querySelector('#router-error'), go=form.querySelector('[type=submit]');
+    go.disabled=true; err.textContent='Logging in to the router…';
+    try { state=await request('/api/router/unlock',{username:f.get('username'),password:f.get('password')}); form.reset(); render(); closeModal(); toast('Router controls unlocked.'); then?.(); }
+    catch (x) { form.elements.password.value=''; err.textContent=x.status===401?'Sign in to the app first.':x.message; go.disabled=false; }
+  }));
+}
+function routerBlock(ip, label) {
+  routerThen(async()=>{
+    toast(`Blocking ${label||ip} on the router…`);
+    if (await post('/api/router/block',{ip,label})) {
+      const r=state.router_result||{}; delete state.router_result;
+      toast(`${label||ip} (${r.mac}) blocked on the router.${r.warnings?.length?' '+r.warnings.join(' '):''}`, !!r.warnings?.length);
+    }
+  });
+}
+function renderRouter() {
+  const r=state.router; if(!r) return;
+  const admin=isAdmin(), date=t=>escapeHtml((t||'').replace('T',' ').slice(0,16));
+  const where=r.host?` at ${r.host}`:'';
+  let meta=!r.host?'Router address unknown. Refresh adapters on the Discovery page.'
+    : !r.detected?`Router${where} not identified yet. Use Detect router.`
+    : !r.supported?`Router${where} is not supported for automatic blocking yet. Use the Disconnect dialog's manual steps.`
+    : `${r.label} ${r.model||''}${where}.`;
+  if (r.checked_at) meta+=` MAC filter: ${r.mode==='black'?'blacklist':r.mode||'unknown'} mode${r.filter_enabled===false?' (filtering reported off)':''}, ${r.used}/${r.capacity} entries. Checked ${r.checked_at.replace('T',' ').slice(0,19)}.`;
+  if (r.error) meta+=` Last error: ${r.error}`;
+  $('router-meta').textContent=meta;
+  $('router-pill').textContent=r.unlocked?`UNLOCKED · ${Math.ceil(r.idle_seconds_left/60)} MIN`:'LOCKED';
+  $('router-unlock').hidden=r.unlocked||(r.detected&&!r.supported); $('router-lock').hidden=!r.unlocked;
+  $('router-detect').hidden=r.detected&&r.supported;
+  $('router-check').disabled=!r.host||(r.detected&&!r.supported);
+  $('router-reapply').disabled=!r.supported||!r.blocks.length;
+  const on=b=>b.on_router===true?'<span class="tag blocked">Blocked</span>':b.on_router===false?'<span class="tag unknown">Missing</span>':'<span class="muted">Not checked</span>';
+  const acts=b=>admin?`<div class="row-actions">${b.owned?`<button class="small-button" data-act="router-unblock" data-mac="${escapeHtml(b.mac)}">Unblock on router</button>`:'<span class="muted">Added outside app</span>'}<button class="small-button" data-act="router-forget" data-mac="${escapeHtml(b.mac)}">Forget</button></div>`:'<span class="muted">Admin only</span>';
+  setHtml($('router-rows'), r.blocks.length?r.blocks.map(b=>`<tr><td>${escapeHtml(b.label||'—')}</td><td class="mono">${escapeHtml(b.mac)}</td><td>${escapeHtml(b.ip||'—')}</td><td>${on(b)}</td><td>${date(b.added_at)}</td><td>${acts(b)}</td></tr>`).join(''):'<tr><td colspan="6" class="empty-cell">No devices blocked on the router. Use Disconnect… on a device, then Block on router.</td></tr>');
+  if (r.load_error && !renderRouter.warned) { toast(r.load_error,true); renderRouter.warned=true; }
+}
+
 /* ---------- actions ---------- */
 async function startMonitor(target, interval=1000) {
   if (!state?.authorized) { toast('Confirm authorization on the Discovery page first.',true); navigate('discovery'); return; }
@@ -544,11 +625,16 @@ function runAction(kind, el) {
     case 'unblock': return adminThen(()=>post('/api/access/remove',{ip}).then(ok=>ok&&toast(`${label||ip} unblocked.`)));
     case 'rename': return adminThen(()=>renameDialog(ip));
     case 'move': return adminThen(()=>post('/api/access/set',{ip,list:el.dataset.to,label:el.dataset.label}));
+    case 'router-block': return adminThen(()=>routerBlock(ip, label));
+    case 'router-reapply': return adminThen(()=>$('router-reapply').click());
+    case 'router-unblock': return adminThen(()=>routerThen(async()=>{ if(!confirm(`Remove ${el.dataset.mac} from the router's blacklist? The device will be able to use the network again.`)) return; if (await post('/api/router/unblock',{mac:el.dataset.mac})) toast(`${el.dataset.mac} unblocked on the router.`); }));
+    case 'router-forget': return adminThen(async()=>{ if(!confirm(`Forget ${el.dataset.mac}? This only removes it from the app's list; the router is not changed.`)) return; if (await post('/api/router/forget',{mac:el.dataset.mac})) toast("Removed from the app's list. The router was not changed."); });
     case 'fw-toggle': return adminThen(()=>post('/api/access/set',{ip,list:'block',label:el.dataset.label,firewall:el.dataset.on==='1'}));
   }
 }
 document.addEventListener('click',e=>{
   const act=e.target.closest('[data-act]'); if (act) { e.preventDefault(); return runAction(act.dataset.act, act); }
+  const link=e.target.closest('[data-view-link]'); if (link) { e.preventDefault(); return navigate(link.dataset.viewLink); }
   const sel=e.target.closest('[data-select-node]'); if (sel) { selectedNode=sel.dataset.selectNode; renderMap(); renderDeviceTables(); $('map').scrollIntoView({behavior:'smooth',block:'center'}); return; }
   const mapNode=e.target.closest('.map-node'); if (mapNode) { selectedNode=mapNode.dataset.node; renderMap(); renderDeviceTables(); return; }
   if (e.target.closest('[data-close]') || e.target===$('modal')) closeModal();
@@ -609,6 +695,14 @@ $('identify').addEventListener('click',async()=>{
   if (await post('/api/identify',{})) toast('Identifying devices: one mDNS, NetBIOS and UPnP query each…');
 });
 $('fw-refresh').addEventListener('click',()=>post('/api/firewall/refresh',{}));
+$('router-unlock').addEventListener('click',()=>adminThen(()=>routerUnlockDialog()));
+$('router-lock').addEventListener('click',()=>post('/api/router/lock',{}).then(ok=>ok&&toast('Router controls locked. The password was forgotten.')));
+$('router-detect').addEventListener('click',()=>adminThen(()=>routerBusy('router-detect',()=>post('/api/router/detect',{})).then(ok=>ok&&toast(state.router.supported?`Detected ${state.router.label} ${state.router.model}.`:'This router is not supported yet; manual steps only.',!state.router.supported))));
+$('router-check').addEventListener('click',()=>adminThen(()=>routerThen(()=>routerBusy('router-check',()=>post('/api/router/check',{})).then(ok=>ok&&toast('Router checked.')))));
+$('router-reapply').addEventListener('click',()=>adminThen(()=>routerThen(async()=>{
+  if(!confirm("Add every device on the app's router blocklist to this router's blacklist? Entries already there are left as they are.")) return;
+  if (await routerBusy('router-reapply',()=>post('/api/router/reapply',{}))) { const r=state.router_result||{}; toast(`Re-applied: ${r.added||0} added, ${r.already||0} already present${r.missing?.length?`, ${r.missing.length} not kept by the router`:''}.`, !!r.missing?.length); delete state.router_result; }
+})));
 $('fw-remove-all').addEventListener('click',()=>adminThen(()=>{if(confirm('Remove every Windows Firewall rule created by this app? Your lists are kept.'))post('/api/firewall/remove-all',{}).then(ok=>ok&&toast('Firewall rules removed.'))}));
 
 navigate(location.hash.slice(1)||'dashboard');
