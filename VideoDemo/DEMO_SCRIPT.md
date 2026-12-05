@@ -1,6 +1,6 @@
 # Nightwave video demo: script and edit sequence
 
-**Status: The first rough cut is in RoughCut/. Campus footage, presenter voiceovers and live measurements are pending.**
+**Status: An editable Clueso app walkthrough is available; see [CLUESO_HANDOFF.md](CLUESO_HANDOFF.md). Campus footage, presenter voiceovers, and a fresh test-run recording are still needed for the final course video. The older RoughCut/ video is superseded.**
 
 Target length: **7:45**. The course requires a 5-10 minute video, formal attire, application startup, program features, testing results, and final output. Campus footage frames the story; the actual app demonstration is the main body. Use a network the presenters are authorized to test. A campus location does not imply permission to scan the campus network.
 
@@ -13,7 +13,7 @@ Target length: **7:45**. The course requires a 5-10 minute video, formal attire,
 
 **Video frame and app size:** Build the final video in landscape 16:9 at 1920 x 1080, 30 fps. Record Nightwave in a full-size Chrome or Edge window, preferably full-screen with F11, **not** inside the VS Code web opener or a mobile/narrow viewport. Start at 125% browser zoom and check that the sidebar, controls, tables, and headings remain visible; adjust zoom only if a test capture shows clipping or unreadable text. Fill the video frame with the app during the demo. Use brief editorial close-ups for small results, but do not shrink the whole app into a small decorative panel, stretch it, or crop away essential controls. Film campus clips in the same 16:9 orientation so they drop into the reserved slots cleanly.
 
-**Recommended AI voice model:** [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M), an open-weight, Apache-2.0 text-to-speech model. Its local workflow suits these short English lines without a subscription or voice cloning. Generate each marked line separately after the script is final, listen for correct pronunciation of Nightwave and networking terms, and keep all human lines in the presenters' own voices. No model has been downloaded or used yet. A generative video model is unnecessary for the app footage; use actual screen capture.
+**AI voice in the Clueso draft:** Juniper (English, ElevenLabs) reads short sections of the current draft. The timed script below is the plan for the full course video; its longer AI lines have not all been recorded. Review pronunciation and regenerate only the final AI lines after the complete sequence is assembled. Keep the presenters' lines in their own voices. A generative video model is unnecessary for the app footage; use actual screen capture.
 
 Every bracketed item below is a placeholder for the **actual recorded result**. Replace it before recording the voiceover. Do not read a placeholder aloud.
 
