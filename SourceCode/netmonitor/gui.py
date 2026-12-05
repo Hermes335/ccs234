@@ -20,13 +20,15 @@ from .insights import build as build_insights
 from .monitor import INTERVALS_MS, Monitor, MonitorManager
 from .network import arp_table, authorize_target, discover, gateway_for, local_interfaces, ping, windows_probe
 from .reports import save_report, snapshot, text_report
+from .router import RouterControl, local_macs, normalize_mac
 
 WEB_DIR = Path(__file__).with_name("web")
 MAX_MAP_DEVICES = 40
 
 
 class MonitorService:
-    def __init__(self, access=None, auth=None, firewall=None, transport=None, names=None, identifier=identify):
+    def __init__(self, access=None, auth=None, firewall=None, transport=None, names=None, identifier=identify,
+                 router=None, own_macs=local_macs):
         self.lock = threading.RLock()
         self.interfaces, self.runs, self.discovery = [], [], None
         self.adapters_checked = False
@@ -48,6 +50,8 @@ class MonitorService:
         self.identities = {}  # ip -> identify.describe() result from the last identification
         self.firewall_lock = threading.Lock()  # one firewall change at a time
         self.firewall_rules, self.firewall_checked, self.firewall_error = [], "", ""
+        self.router = router or RouterControl()
+        self.own_macs = own_macs
 
     # ----- state -------------------------------------------------------------
     def gateway(self):
@@ -63,9 +67,16 @@ class MonitorService:
             info.update(display=custom, custom=True)
         return info
 
+    def router_blocked(self, ip):
+        mac = self.macs.get(ip, "")
+        try:
+            return bool(mac) and normalize_mac(mac) in self.router.blocked_macs()
+        except ValueError:
+            return False
+
     def device_dict(self, run):
         return {**run_dict(run), "access": self.access.classify(run.ip), "mac": self.macs.get(run.ip, ""),
-                "identity": self.identity(run.ip, run.hostname)}
+                "identity": self.identity(run.ip, run.hostname), "router_blocked": self.router_blocked(run.ip)}
 
     def access_state(self):
         with self.lock:
@@ -99,6 +110,7 @@ class MonitorService:
             nodes.append({
                 "ip": ip, "role": role, "hostname": hostname, "mac": self.macs.get(ip, ""),
                 "access": self.access.classify(ip), "rtt_ms": rtt, "identity": self.identity(ip, hostname),
+                "router_blocked": self.router_blocked(ip),
                 "monitor": None if m is None else {k: m[k] for k in ("running", "health", "current_ms", "current_state", "jitter_ms", "loss_percent")},
             })
         if interface:
@@ -146,7 +158,10 @@ class MonitorService:
         access = self.access_state()
         interface = self.current_interface()
         gateway = interface.get("gateway", "") if interface else ""
+        self.router.set_host(gateway)
+        router = self.router.state()
         return {
+            "router": {**router, **({} if admin else {"username": ""})},
             **base,
             "auth": {"configured": self.auth.configured(), "admin": admin, "username": self.auth.username() if admin else ""},
             "access": access,
@@ -154,7 +169,8 @@ class MonitorService:
             "map": self.network_map(devices, monitors),
             "action_items": build_insights(
                 interfaces=base["interfaces"], discovery=discovery, latest=last, monitors=monitors,
-                access_entries=access["entries"], gateway=gateway, firewall_admin=access["firewall"]["admin"]),
+                access_entries=access["entries"], gateway=gateway, firewall_admin=access["firewall"]["admin"],
+                router=router),
             # The router and this computer are never "unknown devices".
             "recommendations": self.access.advice(
                 [r for r in runs if r.ip not in {i["ip"] for i in base["interfaces"]} | {gateway}]) + recommendations(last),
@@ -422,6 +438,31 @@ class MonitorService:
             finally:
                 self.refresh_firewall_rules()
 
+    # ----- router (network-wide blocking, admin) ------------------------------
+    def protected_macs(self):
+        """This computer's adapters and the router itself can never be blocked."""
+        found = set(self.own_macs())
+        with self.lock:
+            gateways = {i.get("gateway") for i in self.interfaces} - {""}
+            found |= {self.macs[g] for g in gateways if g in self.macs}
+        return found
+
+    def router_prepare(self):
+        self.router.set_host(self.gateway())
+
+    def router_block(self, payload):
+        ip = validate_ip(payload.get("ip", ""))
+        if ip in self.protected_ips():
+            raise ValueError("That is the router or this computer; it cannot be blocked.")
+        self.read_arp()
+        self.router_prepare()
+        label = validate_label(payload.get("label", "")) or self.identity(ip)["display"]
+        return self.router.block(ip=ip, mac=self.macs.get(ip, ""), label=label, protected_macs=self.protected_macs())
+
+    def router_reapply(self):
+        self.router_prepare()
+        return self.router.reapply(protected_macs=self.protected_macs())
+
     # ----- reports -----------------------------------------------------------
     def report(self, fmt):
         if fmt not in {"txt", "json", "pdf"}:
@@ -446,7 +487,9 @@ SERVICE = MonitorService()
 
 # Routes that change who/what is trusted or blocked need the signed-in administrator.
 ADMIN_ROUTES = {"/api/access/set", "/api/access/remove", "/api/access/bulk", "/api/devices/rename",
-                "/api/firewall/remove-all", "/api/auth/password"}
+                "/api/firewall/remove-all", "/api/auth/password", "/api/router/detect", "/api/router/unlock",
+                "/api/router/lock", "/api/router/check", "/api/router/block", "/api/router/unblock",
+                "/api/router/reapply", "/api/router/forget"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -542,6 +585,7 @@ class Handler(BaseHTTPRequestHandler):
                 headers.append(self.session_cookie(SERVICE.auth.login(payload.get("username"), payload.get("password"))))
             elif path == "/api/auth/logout":
                 SERVICE.auth.logout(self.session_token())
+                SERVICE.router.lock()  # The router password never outlives the admin session.
                 headers.append(self.session_cookie(""))
             elif path == "/api/auth/password":
                 SERVICE.auth.change_password(self.session_token(), payload.get("current"), payload.get("new"))
@@ -575,6 +619,27 @@ class Handler(BaseHTTPRequestHandler):
                 SERVICE.refresh_firewall_rules()
             elif path == "/api/firewall/remove-all":
                 SERVICE.firewall_remove_all()
+            elif path == "/api/router/detect":
+                SERVICE.router_prepare()
+                SERVICE.router.detect()
+            elif path == "/api/router/unlock":
+                SERVICE.router_prepare()
+                SERVICE.router.unlock(payload.get("username"), payload.get("password"))
+                payload.pop("password", None)
+            elif path == "/api/router/lock":
+                SERVICE.router.lock()
+            elif path == "/api/router/check":
+                SERVICE.router_prepare()
+                SERVICE.router.check()
+            elif path == "/api/router/block":
+                extra["router_result"] = SERVICE.router_block(payload)
+            elif path == "/api/router/unblock":
+                SERVICE.router_prepare()
+                SERVICE.router.unblock(payload.get("mac", ""))
+            elif path == "/api/router/reapply":
+                extra["router_result"] = SERVICE.router_reapply()
+            elif path == "/api/router/forget":
+                SERVICE.router.forget(payload.get("mac", ""))
             else:
                 return self.send_json({"error": "Not found"}, 404)
             admin = self.is_admin() if path not in {"/api/auth/setup", "/api/auth/login", "/api/auth/logout"} \

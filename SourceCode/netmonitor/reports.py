@@ -50,7 +50,7 @@ def value(number, suffix=""):
 def text_report(data):
     lines = [data["title"], f"Generated: {data['generated_at']}", ""]
     if data.get("action_items"):
-        lines.append("ACTION ITEMS (open the app's Insights page to run these actions)")
+        lines.append("THINGS TO FIX (open the app's Fix issues page to use the fix buttons)")
         lines.extend(action_text(data["action_items"]))
         lines.append("")
     lines.append("LOCAL INTERFACES")

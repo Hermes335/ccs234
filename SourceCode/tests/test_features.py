@@ -152,10 +152,33 @@ def test_action_items_have_fix_buttons():
                   gateway="192.168.1.1", firewall_admin=False)
     assert items[0]["severity"] == "critical"
     kinds = {a["kind"] for i in items for a in i["actions"]}
-    assert {"monitor", "retest", "trust", "block", "disconnect"} <= kinds
+    assert {"monitor", "retest", "trust", "disconnect"} <= kinds
     unknown = next(i for i in items if i["title"].startswith("Unknown device"))
     assert all(a["admin"] for a in unknown["actions"] if a["kind"] in {"trust", "block", "disconnect"})
-    assert "Suggested actions" in "\n".join(as_text(items))
+    text = "\n".join(as_text(items))
+    assert "What to do:" in text and "Buttons in the app" in text
+
+
+def test_every_item_has_plain_fix_and_one_primary_button():
+    device = {"ip": "192.168.1.9", "hostname": "", "mac": "", "statistics": {}}
+    latest = PingRun("192.168.1.9", "192.168.1.9", [Probe(1, "reply", 150), Probe(2, "timeout")])
+    items = build(interfaces=[], discovery={"devices": [device]}, latest=latest, monitors=[], access_entries=[],
+                  gateway="192.168.1.1", firewall_admin=False)
+    for i in items:
+        assert i["fix"] and i["label"] and sum(a["primary"] for a in i["actions"]) == 1
+    unknown = next(i for i in items if i["key"] == "unknown-192.168.1.9")
+    assert unknown["actions"][0]["kind"] == "trust" and unknown["actions"][0]["primary"]
+
+
+def test_router_items_use_router_when_supported():
+    device = {"ip": "192.168.1.9", "hostname": "", "mac": "AA-BB-CC-DD-EE-FF", "statistics": {}}
+    router = {"supported": True, "blocks": [{"mac": "AA:BB:CC:DD:EE:01", "label": "Tablet", "on_router": False}]}
+    items = build(interfaces=[{"ip": "x"}], discovery={"devices": [device]}, latest=None, monitors=[],
+                  access_entries=[], gateway="192.168.1.1", firewall_admin=False, router=router)
+    kinds = {a["kind"] for i in items for a in i["actions"]}
+    assert "router-block" in kinds and "disconnect" not in kinds
+    missing = next(i for i in items if i["key"] == "router-missing")
+    assert "Tablet" in missing["detail"] and missing["actions"][0]["kind"] == "router-reapply"
 
 
 def test_all_clear_item():

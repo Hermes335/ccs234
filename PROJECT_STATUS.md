@@ -1,41 +1,47 @@
 # Project status
 
-Updated 2026-10-27 (Asia/Shanghai).
+Updated 2026-11-30 (Asia/Manila).
 
 | Phase | Status | Evidence / remaining work |
 |---|---|---|
 | 1 Requirements | Complete with documented external unknowns | Both PDFs read in full; REQUIREMENTS.md |
-| 2 Application | Implemented and tested | All five features; optional PDF export |
-| 3 GUI | Verified with limits | Six tabs; seven offline integration checks; genuine screenshots; footer layout corrected |
-| 4 Tests | Passed | 64 passed in 1.46 s; initial collection failure preserved and fixed |
-| 5 Real validation | Complete for authorized sample | 254 addresses, four probes each; 14 responding; router 4/4, mean 13.75 ms, max 23 ms, loss 0%; original evidence retained |
-| 6 Documentation | Generated and visually reviewed; template compliance pending | 11-page report, 2-page proposal, 3-page progress; 12-slide editable deck passed structural/layout/chart checks; template missing |
-| 7 Packaging | Built and verified; not submission-ready | CHUA_RALPH_MARTIN_FINALPROJECT.zip; exact required roots; no technical documentation/raw live evidence; video still pending |
+| 2 Application | **Complete; user confirmed working** | Original five features plus NIGHTWAVE web interface, admin account, access control (allowlist/blocklist, Windows Firewall rules), live monitoring, network map, device identification, router control (network-wide MAC blocking on the Fiberhome HG6145D2) and a plain-language Fix issues page (plus Overview summary) with one-click fix buttons |
+| 3 GUI | Complete | Local browser interface (`netmonitor/web/`) replaced the original six-tab Tkinter window; `tools/gui_smoke.py` still targets the old Tkinter GUI and is outdated |
+| 4 Tests | Passed | 155 passed on 2026-11-30 (126 earlier + 27 router control + 2 Things to fix) |
+| 5 Real validation | Complete for authorized sample; router control tested by user | Original 2026-10-27 live capture retained. Router detection verified read-only against the real router; blocking/unblocking tested by the user on the home network |
+| 6 Documentation | **Outdated: must be updated** | Final_Technical_Report.pdf, Progress_Report.pdf and Project_Proposal.pdf (2026-11-22) predate access control, live monitoring, network map, device identification and router control. VERIFICATION_SUMMARY.md still cites 64 tests. Template compliance still pending |
+| 7 Presentation | **Outdated: must be updated** | CCS234_Presentation.pptx (2026-10-27) shows the original Tkinter app and 64 tests; needs the new features, screenshots and current test results |
+| 8 Video demo | **Not done** | 5-10 minute demonstration not recorded yet; VideoDemo/DEMO_SCRIPT.md and RECORDING_CHECKLIST.md must first be updated for the new features |
+| 9 Packaging | Rebuild after docs, deck and video | CHUA_RALPH_MARTIN_FINALPROJECT.zip predates the current application and has no video |
+
+## Remaining work
+
+### Presentation (Presentation/CCS234_Presentation.pptx)
+1. Replace Tkinter screenshots with the web interface (dashboard/network map, discovery, live monitor, access control, router control).
+2. Add slides for: admin account and access control; live monitoring and network map; device identification; router control (how a device is blocked network-wide, the safety design, and the driver approach for other routers).
+3. Update the test count to 155 and the architecture/module list (`router.py`, `aes.py`, `monitor.py`, `insights.py`, `identify.py`, `auth.py`, `access.py`, `firewall.py`, `web/`).
+
+### Documentation (Documentation/)
+1. Final Technical Report: add design, implementation and testing sections for the new features, including router control's safety rules (blacklist-only, call allowlist, no stored router password, verify-after-change, protected own/router MACs) and its limits (private MACs; device may stay associated to Wi-Fi).
+2. Progress Report and Proposal: update only if the instructor expects them to reflect the final scope.
+3. VERIFICATION_SUMMARY.md: update to 155 tests and add the router-control checks.
+4. Regenerate the PDFs and check page length, fonts and layout as before.
+
+### Video demo (VideoDemo/)
+1. Update DEMO_SCRIPT.md and RECORDING_CHECKLIST.md for the web interface and new features: discovery and network map, live monitor, access control, and router control (block a spare device, show it lose internet, then unblock).
+2. Record the 5-10 minute demonstration in formal attire. Do not show the router password or other private identifiers on screen.
+3. Review the recording and add it to the archive.
+
+### Unchanged personal actions
+1. Obtain instructor approval of the three-author arrangement and final archive filename, since both PDFs specify an individual project.
+2. Provide the institutional page template or confirm the current formatting is acceptable.
+3. Confirm the December 4 versus December 5 deadline; plan for December 4.
+4. Review private identifiers (router model, MAC addresses, SSID) in new screenshots and reports, then rebuild the archive and submit.
 
 ## Audit trail
 
-- Inspected workspace and preserved original PDFs and empty h.txt.
-- Read ALA (2 pages) and final-project brief (6 pages).
-- Recorded rubric, deadlines, deliverables, conflicts and user additions.
-- Requested live-network authorization and student identity asynchronously.
-- User explicitly confirmed GlobeAtHome_712d0 as the authorized home network despite Windows Public profile. Detected actual Wi-Fi subnet before testing.
-- Live capture 2026-10-27 21:07:26-21:08:29 +08:00; four probes per candidate; no extra router probes. No local API errors. Raw network records remain outside the submission archive.
-- User supplied Ralph Martin Chua, Herald Kent Amolong and Ivan Clyde Sagala; listed all three and flagged individual-project conflict.
-- Actual application screenshots show unmeasured startup and recorded genuine live results. Computer Use native pipe unavailable; own-app capture helper used instead, with explicit provenance.
-- Automated collection error fixed by pytest import-path configuration; 64 tests then executed successfully.
-- PDF drafts generated at required lengths. Report uses actual results only. Institutional template, video, instructor authorship decision and final personal approval remain outstanding.
-- Fresh SourceCode/.venv installation passed all 64 tests in 0.57 s and pip check. Exact tested dependency versions are recorded in SourceCode/requirements-tested.txt.
-- Packaged source extracted into a separate verification folder: 64 tests passed in 0.58 s; actual six-tab GUI startup verified without a network operation.
-- All 16 academic-document pages and all 12 slide previews were visually reviewed. Academic PDF fonts are embedded Times New Roman, 12 pt with 24 pt body leading; automated PDF bounds checks found no off-page text. Page-template fidelity cannot be confirmed without the missing template.
-- Presentation package, layout, Arial font policy, editable chart data and re-import checks passed. Native PowerPoint opening was not performed.
-- ZIP CRC and structure checks passed. All three supplied authors are credited; filename uses first supplied author provisionally. No video file or Teams submission is claimed.
+- 2026-10-27: requirements, base application, live validation, documents, deck and archive produced (details in git history and Evidence/).
+- 2026-11-20 to 11-29: progress-report changes; access control, live monitoring, network map and device identification added; NIGHTWAVE interface and logo.
+- 2026-11-30: router control added (Fiberhome driver, manual fallback, in-memory router password, re-apply after router change). 153 tests passed. User reported the application works.
 
-## Remaining personal actions
-
-1. Obtain instructor approval of the three-author arrangement and final archive filename, since both PDFs specify an individual project.
-2. Provide the separate institutional page template or confirm with the instructor that the current formatting is acceptable.
-3. Record and review the real 5-10 minute demonstration in formal attire using VideoDemo/DEMO_SCRIPT.md. Add the actual video and rebuild the archive.
-4. Confirm the December 4 versus December 5 deadline discrepancy; plan for December 4 until clarified.
-5. Review visible private identifiers in screenshots/reports, rehearse the deck in the intended presentation application, approve the final submission and submit to Teams personally unless explicitly authorizing assistance.
-
-Overall: application development and available technical verification are complete. Submission requirements remain open for the actions above.
+Overall: the application is finished. The presentation, documentation and video demo remain, followed by rebuilding the archive.
